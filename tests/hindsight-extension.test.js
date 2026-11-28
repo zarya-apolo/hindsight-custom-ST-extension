@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     sanitizeBankId,
     resolveBankIdentity,
+    resolveChatBank,
     formatBankLabel,
     parseBanksResponse,
     partitionMessages,
@@ -1082,4 +1083,13 @@ test('Document ids follow the bank, not the chat name', () => {
     }
     assert.equal(plan.segments[0].messageStart, 0);
     assert.equal(plan.segments[0].messageEnd, 15);
+});
+
+test('El banco custom global no se hereda entre chats', () => {
+    const settingsLike = { bankMode: 'character', customBankId: 'st-chat-She_feels' };
+    const ctx = { chatId: 'chat-gardevoir', chatName: 'Gardevoir', character: { name: 'Gardevoir' } };
+    const inherited = resolveChatBank({ pinnedBank: '', ...settingsLike, ...ctx });
+    assert.equal(inherited.bankId, 'Gardevoir');
+    const pinned = resolveChatBank({ pinnedBank: 'st-chat-She_feels', ...settingsLike, ...ctx });
+    assert.equal(pinned.bankId, 'st-chat-She_feels');
 });

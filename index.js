@@ -38,6 +38,7 @@ import {
     forceClosedSegmentActions,
     buildChatDocumentTags,
     isDocumentCurrent,
+    resolveChatBank,
 } from './core.js';
 
 const MODULE = 'hindsight';
@@ -62,6 +63,8 @@ const DEFAULTS = {
     bankMode: 'auto', // auto | character | custom
     bankId: 'sillytavern', // legacy compat
     customBankId: 'sillytavern',
+    perChatBanks: {},
+    customPinnedMigration: false,
     messagesPerDocument: 15,
     discoveredBanks: [],
     model: 'auto',
@@ -123,13 +126,35 @@ function currentCharacter() {
 }
 
 function activeBank() {
-    return resolveBankIdentity({
+    // El banco se decide POR CHAT: una asignación explícita manda; si no hay,
+    // se usa el modo normal (auto/character). El banco "custom" global NO se
+    // hereda al cambiar de chat.
+    return resolveChatBank({
+        pinnedBank: chatBankOverride(),
         bankMode: settings().bankMode,
+        customBankId: settings().customBankId,
         chatId: currentChatId(),
         chatName: currentChatName(),
         character: currentCharacter(),
-        customBankId: settings().customBankId || settings().bankId,
     });
+}
+
+function chatBankOverride() {
+    const key = currentChatId();
+    if (!key) return '';
+    const map = settings().perChatBanks || {};
+    return String(map[key] || '');
+}
+
+function setChatBankOverride(bankId) {
+    const key = currentChatId();
+    if (!key) return;
+    const map = { ...(settings().perChatBanks || {}) };
+    if (bankId) map[key] = String(bankId);
+    else delete map[key];
+    settings().perChatBanks = map;
+    saveSettingsDebounced();
+    recallGenerationKey = '';
 }
 
 function activeBankId() {
@@ -658,6 +683,17 @@ async function testHindsightConnection() {
 }
 
 function loadUi() {
+    // Migración única: el antiguo "custom global" pasa a ser una asignación del
+    // chat actual y el modo vuelve a por-personaje, para que no se arrastre.
+    if (!settings().customPinnedMigration) {
+        settings().customPinnedMigration = true;
+        if (settings().bankMode === 'custom' && currentChatId()) {
+            const legacyBank = settings().customBankId || settings().bankId || '';
+            if (legacyBank) setChatBankOverride(legacyBank);
+            settings().bankMode = 'character';
+        }
+        saveSettingsDebounced();
+    }
     $('#hindsight_enabled').prop('checked', settings().enabled);
     $('#hindsight_url').val(settings().hindsightUrl);
     $('#hindsight_provider_url').val(settings().providerUrl);
@@ -670,6 +706,8 @@ function loadUi() {
 
     $('#hindsight_custom_bank_container').toggle(settings().bankMode === 'custom');
     populateCustomBanksSelect(settings().discoveredBanks);
+    const pinned = chatBankOverride();
+    $('#hindsight_chat_bank').text(pinned ? `chat → ${pinned}` : `chat → ${activeBankId()} (sin asignar)`);
 
     const select = $('#hindsight_model').empty().append('<option value="auto">Auto / server-selected</option>');
     (settings().discoveredModels || []).forEach(model => select.append($('<option>').val(model).text(model)));
@@ -724,6 +762,46 @@ function bindUi() {
     });
 
     $('#hindsight_refresh_banks').on('click', refreshBanks);
+    $('#hindsight_pin_chat_bank').on('click', () => {
+        const bankId = String($('#hindsight_bank_id').val() || '').trim();
+        if (!bankId) { status('Escribe o elige un banco antes de asignarlo a este chat', 'error'); return; }
+        setChatBankOverride(bankId);
+        loadUi();
+        status(`Banco fijado para este chat: ${bankId}`, 'ready');
+    });
+    $('#hindsight_clear_chat_bank').on('click', () => {
+        setChatBankOverride('');
+        loadUi();
+        status('Asignación quitada: este chat vuelve a su banco normal', 'ready');
+    });
+    $('#hindsight_export_chat_banks').on('click', () => {
+        const payload = JSON.stringify({ version: 1, perChatBanks: settings().perChatBanks || {}, defaultBank: settings().customBankId || '' }, null, 2);
+        const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'hindsight-chat-banks.json';
+        a.click();
+        URL.revokeObjectURL(url);
+    });
+    $('#hindsight_import_chat_banks').on('click', () => $('#hindsight_import_file').trigger('click'));
+    $('#hindsight_import_file').on('change', async function() {
+        const file = this.files?.[0];
+        if (!file) return;
+        try {
+            const parsed = JSON.parse(await file.text());
+            const incoming = parsed.perChatBanks || parsed;
+            if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new Error('formato no válido');
+            settings().perChatBanks = { ...(settings().perChatBanks || {}), ...incoming };
+            if (parsed.defaultBank) settings().customBankId = String(parsed.defaultBank);
+            saveSettingsDebounced();
+            loadUi();
+            status(`Configuración importada (${Object.keys(incoming).length} chats)`, 'ready');
+        } catch (error) {
+            status(`Import failed: ${error.message}`, 'error');
+        } finally {
+            this.value = '';
+        }
+    });
     $('#hindsight_sync_completed').on('click', syncCompletedBlocks);
     $('#hindsight_inspect_documents').on('click', inspectHindsightDocuments);
     $('#hindsight_recall_mode').on('change', function() { settings().recallMode = $(this).val(); save(); });

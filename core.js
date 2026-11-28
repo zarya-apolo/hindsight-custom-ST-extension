@@ -52,6 +52,19 @@ export function formatBankLabel(mode, { chatName, chatId, cardName, customBankId
     return `${name} (${id})`;
 }
 
+// Banco efectivo de un chat: una asignación explícita manda; si no hay, se usa
+// el modo configurado. El "custom" global NO se hereda entre chats.
+export function resolveChatBank({ pinnedBank, bankMode, customBankId, chatId, chatName, character }) {
+    const pinned = String(pinnedBank || '').trim();
+    return resolveBankIdentity({
+        bankMode: pinned ? 'custom' : bankMode,
+        chatId,
+        chatName,
+        character,
+        customBankId: pinned || customBankId,
+    });
+}
+
 export function resolveBankIdentity({ bankMode, chatId, chatName, character, customBankId }) {
     const mode = ['auto', 'character', 'custom'].includes(bankMode) ? bankMode : 'auto';
     const cId = String(chatId || 'current-chat');

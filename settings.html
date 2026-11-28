@@ -37,6 +37,17 @@
                 <input id="hindsight_bank_id" class="text_pole" type="text" placeholder="Custom bank ID (e.g. sillytavern)">
             </div>
 
+            <label>Bank for this chat</label>
+            <small id="hindsight_chat_bank">chat → (sin asignar)</small>
+            <div class="hindsight_row">
+                <button id="hindsight_pin_chat_bank" class="menu_button" title="Asignar el banco de arriba SOLO a este chat">Fix bank for this chat</button>
+                <button id="hindsight_clear_chat_bank" class="menu_button" title="Quitar la asignación de este chat">Clear</button>
+                <button id="hindsight_export_chat_banks" class="menu_button" title="Descargar la configuración de bancos por chat">Export</button>
+                <button id="hindsight_import_chat_banks" class="menu_button" title="Cargar un JSON de bancos por chat">Import</button>
+                <input id="hindsight_import_file" type="file" accept="application/json" style="display:none">
+            </div>
+            <small>La asignación es por chat y no se hereda: al abrir otro chat usa su propio banco hasta que lo fijes aquí.</small>
+
             <label>Messages per automatic memory block</label>
             <input id="hindsight_messages_per_document" class="text_pole" type="number" min="1" step="1" value="15">
             <small>Completed blocks are sent only after the conversation advances into the next block. The current block stays local and editable (default 15).</small>
