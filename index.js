@@ -37,9 +37,22 @@ import {
     parseDocumentsResponse,
     forceClosedSegmentActions,
     buildChatDocumentTags,
+    isDocumentCurrent,
 } from './core.js';
 
 const MODULE = 'hindsight';
+
+// Evita reenviar un bloque que el banco ya tiene igual (mismo fingerprint en
+// metadata). Barato: un GET local por bloque.
+async function documentIsCurrent(endpoints, documentId, fingerprint) {
+    if (!documentId || !fingerprint) return false;
+    try {
+        const data = await hindsightFetch(endpoints.document(documentId), { method: 'GET' }, 15000);
+        return isDocumentCurrent(data, fingerprint);
+    } catch {
+        return false;
+    }
+}
 const METADATA_KEY = 'hindsight_memory';
 const DEFAULTS = {
     enabled: false,
@@ -239,6 +252,7 @@ async function syncCompletedBlocks() {
         for (const action of actions) {
             const activeNow = createChatSnapshot({ chatId: currentChatId(), bankId: activeBank().bankId, messages: Array.isArray(chat) ? chat : [] });
             if (!isSnapshotCurrent(snapshot, activeNow)) throw new Error('Chat changed during manual synchronization');
+            if (await documentIsCurrent(endpoints, action.documentId, action.segmentMetadata?.fingerprint)) continue;
             await hindsightFetch(endpoints.memories, {
                 method: 'POST',
                 body: JSON.stringify(buildRetainPayload({
@@ -381,6 +395,10 @@ async function retainCurrentChat() {
                 if (act.type === 'delete') {
                     await hindsightFetch(target.url, { method: target.method }, 30000);
                 } else {
+                    if (await documentIsCurrent(endpoints, act.documentId, act.segmentMetadata?.fingerprint)) {
+                        rollingBase = acknowledgeSegmentAction(rollingBase || plan.metadata, act, currentChat);
+                        continue;
+                    }
                     const payload = buildRetainPayload({
                         messages: act.messages,
                         documentId: act.documentId,

@@ -1044,7 +1044,7 @@ test('Readiness separation: Hindsight memory and provider are independent', () =
     assert.equal(r3.isFullyConfigured, true);
 });
 
-test('Retain payload carries the message date and the block metadata', () => {
+test('Retain payload goes without dates and carries the block metadata', () => {
     const messages = [
         { is_user: true, name: 'Matthew', send_date: '2026-11-27T22:11:20.046Z', mes: 'hola' },
         { is_user: false, name: 'She', send_date: '2026-11-27T23:05:00.000Z', mes: 'hey' },
@@ -1057,7 +1057,9 @@ test('Retain payload carries the message date and the block metadata', () => {
         bankId: 'st-chat-chat_1',
         segment: { id: 'seg_1', messageStart: 140, messageEnd: 160, thresholdUsed: 20 },
     });
-    assert.equal(payload.items[0].timestamp, '2026-11-27T22:11:20.046Z');
+    assert.equal(payload.items[0].timestamp, 'unset');
+    assert.ok(!payload.items[0].content.includes('2026-11-27'), 'el contenido no debe llevar fechas');
+    assert.ok(payload.items[0].metadata.fingerprint);
     assert.equal(payload.items[0].metadata.messages_from, '141');
     assert.equal(payload.items[0].metadata.messages_to, '160');
     assert.equal(payload.items[0].metadata.messages_per_document, '20');

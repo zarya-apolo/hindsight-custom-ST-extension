@@ -249,8 +249,9 @@ export function messageText(message) {
     const role = message.is_user ? 'User' : (message.name || 'Assistant');
     const text = String(message.mes || message.content || '').trim();
     if (!text) return '';
-    const stamp = message.send_date || message.created_at || '';
-    return `${role}${stamp ? ` (${stamp})` : ''}: ${text}`;
+    // Sin fecha: en el RP la fecha real es diegética. Meter la de envío
+    // confunde al extractor, que acaba datando los hechos con ella.
+    return `${role}: ${text}`;
 }
 
 export function conversationTextForMessages(messages) {
@@ -274,8 +275,10 @@ export function formatRecall(data) {
 }
 
 export function generateSegmentId(chatId = '', anchorKey = '', ordinal = 0) {
-    if (chatId && anchorKey) {
-        return `seg_${fnv1a(`${chatId}:${anchorKey}:${ordinal}`)}`;
+    // Solo el ancla: el mismo mensaje produce el mismo id aunque el chat se
+    // renombre, se restaure o se copie a otro archivo.
+    if (anchorKey) {
+        return `seg_${fnv1a(String(anchorKey))}`;
     }
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return crypto.randomUUID();
@@ -752,27 +755,18 @@ export function deterministicOperationId(rawString) {
     return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
 }
 
-export function messageTimestamp(message) {
-    const raw = message?.send_date || message?.created_at || '';
-    if (!raw) return '';
-    const parsed = new Date(raw);
-    return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
-}
-
 export function buildRetainPayload({ messages, documentId, updateMode, chatId, bankId, tags = [], segment = {} }) {
     const content = conversationTextForMessages(messages);
     const fp = segmentFingerprint(messages);
     const opSeed = `${bankId || ''}:${chatId || ''}:${documentId || ''}:${updateMode || ''}:${fp}:${content.length}`;
     const operation_id = deterministicOperationId(opSeed);
-    // Fecha real del bloque: la del primer mensaje. Sin esto Hindsight fecha los
-    // hechos con el momento de ingesta y el RP cree que ocurrieron hoy.
-    const timestamp = messageTimestamp(Array.isArray(messages) ? messages[0] : null);
     const start = Number.isFinite(segment.messageStart) ? segment.messageStart : null;
     const end = Number.isFinite(segment.messageEnd) ? segment.messageEnd : null;
     const metadata = {
         source: 'sillytavern-hindsight-extension',
         chat_id: String(chatId || ''),
         segment_id: String(segment.id || String(documentId || '').split(':').pop() || ''),
+        fingerprint: fp,
         messages_per_document: String(Number(segment.thresholdUsed) || (end !== null && start !== null ? end - start : '')),
         messages_from: start === null ? '' : String(start + 1),
         messages_to: end === null ? '' : String(end),
@@ -783,9 +777,11 @@ export function buildRetainPayload({ messages, documentId, updateMode, chatId, b
         update_mode: updateMode,
         context: 'SillyTavern roleplay/chat conversation',
         metadata,
+        // 'unset' = guardar sin fecha. La cronología del RP es diegética; usar la
+        // fecha de envío o de ingesta hace que el extractor date los hechos mal.
+        timestamp: 'unset',
         tags: tags.length ? tags : buildChatDocumentTags({ chatId, segmentId: metadata.segment_id }),
     };
-    if (timestamp) item.timestamp = timestamp;
     return {
         items: [item],
         operation_id,
@@ -848,4 +844,14 @@ export function formatUiStatus({ bankLabel, mode, segmentCount, publishedSegment
         currentDocText: totalDocs > 0 ? `Current buffer: ${currIdx}/${totalDocs} (${currMsgs}/${threshold} msgs)` : 'Current buffer: none',
         totalIndexedText: `Tracked total: ${totalMsgs} messages`,
     };
+}
+
+// ¿El documento del banco ya tiene este mismo contenido? Se compara la huella
+// guardada en metadata para no reenviar bloques intactos (p. ej. al restaurar
+// un chat o tras reiniciar el navegador).
+export function isDocumentCurrent(documentPayload, fingerprint) {
+    if (!documentPayload || !fingerprint) return false;
+    const doc = documentPayload.document || documentPayload;
+    const meta = doc?.retain_params?.metadata || doc?.metadata || {};
+    return String(meta.fingerprint || '') === String(fingerprint);
 }
