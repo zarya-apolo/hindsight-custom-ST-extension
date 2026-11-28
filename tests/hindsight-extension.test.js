@@ -224,7 +224,7 @@ test('Segmentation & Retention: computeSegmentPlan handles initial, append, and 
     assert.equal(plan4.actions.length, 1);
     assert.equal(plan4.actions[0].type, 'replace');
     assert.equal(plan4.actions[0].segmentId, 'test-seg-1');
-    assert.equal(plan4.actions[0].documentId, 'st-chat:chat_1:segment:test-seg-1');
+    assert.equal(plan4.actions[0].documentId, 'st-chat-chat_1:segment:test-seg-1');
     assert.equal(plan4.actions[0].messages.length, 15);
 });
 
@@ -314,7 +314,7 @@ test('Metadata compatibility: rejects metadata from different bankId, mode, or c
         mode: 'auto',
         bankLabel: 'Chat (chat_1)',
         identity: { kind: 'chat', value: 'chat_1' },
-        segments: [{ id: 'seg-1', documentId: 'st-chat:chat_1:segment:seg-1', messageIds: ['m0'], fingerprints: ['fp0'], fingerprint: 'fp0', messageCount: 1, status: 'open', thresholdUsed: 15 }],
+        segments: [{ id: 'seg-1', documentId: 'st-chat-chat_1:segment:seg-1', messageIds: ['m0'], fingerprints: ['fp0'], fingerprint: 'fp0', messageCount: 1, status: 'open', thresholdUsed: 15 }],
         currentCount: 1,
         totalCount: 1,
         activeSegmentId: 'seg-1',
@@ -712,9 +712,9 @@ test('Fail-closed metadata validation: computeSegmentPlan rejects malformed/corr
     // No delete action must be emitted for 'sillytavern-custom-doc-123'
     const deleteActions = plan.actions.filter(a => a.type === 'delete');
     assert.equal(deleteActions.length, 0);
-    // And new segment should be created with valid generated format st-chat:<chat-id>:segment:<seg-id>
+    // And new segment should be created with valid generated format <bank-id>:segment:<seg-id>
     assert.equal(plan.segments.length, 1);
-    assert.match(plan.segments[0].documentId, /^st-chat:chat_safe:segment:.+$/);
+    assert.match(plan.segments[0].documentId, /^st-chat-chat_safe:segment:.+$/);
 });
 
 test('Real ST duplicate timestamps: messageKeys produces deterministic collision-free keys', () => {
@@ -762,14 +762,14 @@ test('Action descriptors & boundaries: plan actions map delete -> document endpo
     const endpoints = buildModelEndpoints('st-chat-test');
     
     // Test delete action resolution
-    const deleteAction = { type: 'delete', segmentId: 'seg_1', documentId: 'st-chat:chat_1:segment:seg_1' };
+    const deleteAction = { type: 'delete', segmentId: 'seg_1', documentId: 'st-chat-chat_1:segment:seg_1' };
     const deleteTarget = resolveNetworkActionTarget(endpoints, deleteAction);
     assert.equal(deleteTarget.method, 'DELETE');
-    assert.equal(deleteTarget.url, '/v1/default/banks/st-chat-test/documents/st-chat%3Achat_1%3Asegment%3Aseg_1');
+    assert.equal(deleteTarget.url, '/v1/default/banks/st-chat-test/documents/st-chat-chat_1%3Asegment%3Aseg_1');
     assert.equal(deleteTarget.isBankDelete, false);
 
     // Test retain/append action resolution
-    const retainAction = { type: 'append', segmentId: 'seg_2', documentId: 'st-chat:chat_1:segment:seg_2', messages: [] };
+    const retainAction = { type: 'append', segmentId: 'seg_2', documentId: 'st-chat-chat_1:segment:seg_2', messages: [] };
     const retainTarget = resolveNetworkActionTarget(endpoints, retainAction);
     assert.equal(retainTarget.method, 'POST');
     assert.equal(retainTarget.url, '/v1/default/banks/st-chat-test/memories');
@@ -963,7 +963,7 @@ test('Idempotent operation_id: deterministic UUID per automatic retain action, o
     // Automatic retain payload includes deterministic UUID operation_id
     const payload1 = buildRetainPayload({
         messages: msgs,
-        documentId: 'st-chat:chat_1:segment:seg_1',
+        documentId: 'st-chat-chat_1:segment:seg_1',
         updateMode: 'replace',
         chatId: 'chat_1',
         bankId: 'st-chat-chat_1',
@@ -976,7 +976,7 @@ test('Idempotent operation_id: deterministic UUID per automatic retain action, o
     // Repeating for same content/action produces identical operation_id (stable retry)
     const payload1Retry = buildRetainPayload({
         messages: msgs,
-        documentId: 'st-chat:chat_1:segment:seg_1',
+        documentId: 'st-chat-chat_1:segment:seg_1',
         updateMode: 'replace',
         chatId: 'chat_1',
         bankId: 'st-chat-chat_1',
@@ -986,7 +986,7 @@ test('Idempotent operation_id: deterministic UUID per automatic retain action, o
     // Different content produces DIFFERENT operation_id
     const payloadDiff = buildRetainPayload({
         messages: [makeMsg('m1', 'Different text')],
-        documentId: 'st-chat:chat_1:segment:seg_1',
+        documentId: 'st-chat-chat_1:segment:seg_1',
         updateMode: 'replace',
         chatId: 'chat_1',
         bankId: 'st-chat-chat_1',
@@ -996,7 +996,7 @@ test('Idempotent operation_id: deterministic UUID per automatic retain action, o
     // Different update_mode produces DIFFERENT operation_id
     const payloadAppend = buildRetainPayload({
         messages: msgs,
-        documentId: 'st-chat:chat_1:segment:seg_1',
+        documentId: 'st-chat-chat_1:segment:seg_1',
         updateMode: 'append',
         chatId: 'chat_1',
         bankId: 'st-chat-chat_1',
@@ -1042,4 +1042,42 @@ test('Readiness separation: Hindsight memory and provider are independent', () =
         providerApiKey: 'sk-or-123',
     });
     assert.equal(r3.isFullyConfigured, true);
+});
+
+test('Retain payload carries the message date and the block metadata', () => {
+    const messages = [
+        { is_user: true, name: 'Matthew', send_date: '2026-11-27T22:11:20.046Z', mes: 'hola' },
+        { is_user: false, name: 'She', send_date: '2026-11-27T23:05:00.000Z', mes: 'hey' },
+    ];
+    const payload = buildRetainPayload({
+        messages,
+        documentId: 'st-chat-chat_1:segment:seg_1',
+        updateMode: 'replace',
+        chatId: 'chat_1',
+        bankId: 'st-chat-chat_1',
+        segment: { id: 'seg_1', messageStart: 140, messageEnd: 160, thresholdUsed: 20 },
+    });
+    assert.equal(payload.items[0].timestamp, '2026-11-27T22:11:20.046Z');
+    assert.equal(payload.items[0].metadata.messages_from, '141');
+    assert.equal(payload.items[0].metadata.messages_to, '160');
+    assert.equal(payload.items[0].metadata.messages_per_document, '20');
+    assert.equal(payload.items[0].metadata.segment_id, 'seg_1');
+});
+
+test('Document ids follow the bank, not the chat name', () => {
+    const messages = Array.from({ length: 16 }, (_, i) => ({ is_user: i % 2 === 0, name: 'x', send_date: `2026-11-27T22:00:0${i % 10}.000Z`, mes: `m${i}` }));
+    const plan = computeSegmentPlan({
+        messages,
+        existingMetadata: null,
+        chatId: 'chat_renamed_or_lost',
+        bankId: 'st-chat-She_feels',
+        mode: 'auto',
+        messagesPerDocument: 15,
+    });
+    for (const seg of plan.segments) {
+        assert.ok(seg.documentId.startsWith('st-chat-She_feels:segment:'), seg.documentId);
+        assert.ok(!seg.documentId.includes('chat_renamed_or_lost'));
+    }
+    assert.equal(plan.segments[0].messageStart, 0);
+    assert.equal(plan.segments[0].messageEnd, 15);
 });

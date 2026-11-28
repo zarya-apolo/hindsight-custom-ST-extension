@@ -283,11 +283,12 @@ export function generateSegmentId(chatId = '', anchorKey = '', ordinal = 0) {
     return `seg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function isValidGeneratedDocumentId(documentId, chatId) {
+export function isValidGeneratedDocumentId(documentId, namespace) {
     if (!documentId || typeof documentId !== 'string') return false;
-    const safeChatId = sanitizeBankId(chatId, 'chat');
-    // st-chat:<sanitized-chat-id>:segment:<segment-id>
-    const prefix = `st-chat:${safeChatId}:segment:`;
+    // Formato actual: <bank-id>:segment:<segment-id>. El namespace es el BANCO,
+    // no el chat, para que sobreviva a renombrar o recrear el chat.
+    const safeNamespace = sanitizeBankId(namespace, 'bank');
+    const prefix = `${safeNamespace}:segment:`;
     if (!documentId.startsWith(prefix)) return false;
     const segId = documentId.slice(prefix.length);
     return Boolean(segId && !segId.includes(':'));
@@ -308,7 +309,7 @@ export function isMetadataCompatible(existingMetadata, { bankId, mode, chatId })
         if (!seg || typeof seg !== 'object') return false;
         if (!seg.id || typeof seg.id !== 'string') return false;
         if (!seg.documentId || typeof seg.documentId !== 'string') return false;
-        if (!isValidGeneratedDocumentId(seg.documentId, resolvedChatId)) return false;
+        if (!isValidGeneratedDocumentId(seg.documentId, bankId || existingMetadata.bankId)) return false;
         if (seg.status !== 'open' && seg.status !== 'closed') return false;
         if (typeof seg.messageCount !== 'number' || !Number.isInteger(seg.messageCount) || seg.messageCount < 0) return false;
         if (!Array.isArray(seg.messageIds) || seg.messageIds.length !== seg.messageCount) return false;
@@ -537,6 +538,9 @@ export function computeSegmentPlan({
     const safeMeta = isMetadataCompatible(existingMetadata, { bankId: resolvedBankId, mode: resolvedMode, chatId: resolvedChatId })
         ? normalizeMetadata(existingMetadata)
         : null;
+    // Namespace estable: el id del documento depende del BANCO, no del nombre del chat.
+    // Si el chat se pierde/renombra, los ids se repiten y Hindsight actualiza en vez de crear.
+    const docNamespace = sanitizeBankId(resolvedBankId, 'bank');
 
     const oldSegments = safeMeta?.segments || [];
     const newSegments = [];
@@ -582,7 +586,8 @@ export function computeSegmentPlan({
         const fps = group.map(messageFingerprint);
         const currentFp = fps.join(';');
         const segId = oldSeg.id;
-        const docId = oldSeg.documentId || `st-chat:${safeChatId}:segment:${segId}`;
+        // Id estable por BANCO: no depende del nombre del chat (se puede perder/renombrar).
+        const docId = `${docNamespace}:segment:${segId}`;
         const isLast = (i === oldSegments.length - 1) && (curIdx >= nonSystem.length);
         const isClosed = oldSeg.status === 'open' ? !isLast : (group.length >= segThreshold || !isLast);
         const status = isClosed ? 'closed' : 'open';
@@ -606,6 +611,8 @@ export function computeSegmentPlan({
                         status,
                         thresholdUsed: segThreshold,
                         messageCount: group.length,
+                        messageStart: groupStart,
+                        messageEnd: groupStart + group.length,
                         messageIds: msgKeys,
                         fingerprints: fps,
                         fingerprint: currentFp,
@@ -620,6 +627,8 @@ export function computeSegmentPlan({
             status,
             thresholdUsed: segThreshold,
             messageCount: group.length,
+            messageStart: groupStart,
+            messageEnd: groupStart + group.length,
             messageIds: msgKeys,
             fingerprints: fps,
             fingerprint: currentFp,
@@ -645,7 +654,7 @@ export function computeSegmentPlan({
             const currentFp = fps.join(';');
             const anchorKey = msgKeys[0] || `idx_${newSegments.length}`;
             const segId = typeof idGenerator === 'function' ? idGenerator(resolvedChatId, anchorKey, newSegments.length) : generateSegmentId(resolvedChatId, anchorKey, newSegments.length);
-            const docId = `st-chat:${safeChatId}:segment:${segId}`;
+            const docId = `${docNamespace}:segment:${segId}`;
 
             if (status === 'closed') {
                 actions.push({
@@ -659,6 +668,8 @@ export function computeSegmentPlan({
                         status,
                         thresholdUsed: defaultThreshold,
                         messageCount: group.length,
+                        messageStart: groupStart,
+                        messageEnd: groupStart + group.length,
                         messageIds: msgKeys,
                         fingerprints: fps,
                         fingerprint: currentFp,
@@ -672,6 +683,8 @@ export function computeSegmentPlan({
                 status,
                 thresholdUsed: defaultThreshold,
                 messageCount: group.length,
+                messageStart: groupStart,
+                messageEnd: groupStart + group.length,
                 messageIds: msgKeys,
                 fingerprints: fps,
                 fingerprint: currentFp,
@@ -682,7 +695,7 @@ export function computeSegmentPlan({
     // 3. Managed Document Deletion: delete old automatic documents no longer represented in newSegments
     const newDocIdSet = new Set(newSegments.map(s => s.documentId));
     for (const oldSeg of oldSegments) {
-        if (oldSeg.documentId && isValidGeneratedDocumentId(oldSeg.documentId, resolvedChatId) && !newDocIdSet.has(oldSeg.documentId)) {
+        if (oldSeg.documentId && isValidGeneratedDocumentId(oldSeg.documentId, resolvedBankId) && !newDocIdSet.has(oldSeg.documentId)) {
             actions.push({
                 type: 'delete',
                 segmentId: oldSeg.id,
@@ -739,20 +752,42 @@ export function deterministicOperationId(rawString) {
     return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
 }
 
-export function buildRetainPayload({ messages, documentId, updateMode, chatId, bankId, tags = [] }) {
+export function messageTimestamp(message) {
+    const raw = message?.send_date || message?.created_at || '';
+    if (!raw) return '';
+    const parsed = new Date(raw);
+    return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+}
+
+export function buildRetainPayload({ messages, documentId, updateMode, chatId, bankId, tags = [], segment = {} }) {
     const content = conversationTextForMessages(messages);
     const fp = segmentFingerprint(messages);
     const opSeed = `${bankId || ''}:${chatId || ''}:${documentId || ''}:${updateMode || ''}:${fp}:${content.length}`;
     const operation_id = deterministicOperationId(opSeed);
+    // Fecha real del bloque: la del primer mensaje. Sin esto Hindsight fecha los
+    // hechos con el momento de ingesta y el RP cree que ocurrieron hoy.
+    const timestamp = messageTimestamp(Array.isArray(messages) ? messages[0] : null);
+    const start = Number.isFinite(segment.messageStart) ? segment.messageStart : null;
+    const end = Number.isFinite(segment.messageEnd) ? segment.messageEnd : null;
+    const metadata = {
+        source: 'sillytavern-hindsight-extension',
+        chat_id: String(chatId || ''),
+        segment_id: String(segment.id || String(documentId || '').split(':').pop() || ''),
+        messages_per_document: String(Number(segment.thresholdUsed) || (end !== null && start !== null ? end - start : '')),
+        messages_from: start === null ? '' : String(start + 1),
+        messages_to: end === null ? '' : String(end),
+    };
+    const item = {
+        content,
+        document_id: documentId,
+        update_mode: updateMode,
+        context: 'SillyTavern roleplay/chat conversation',
+        metadata,
+        tags: tags.length ? tags : buildChatDocumentTags({ chatId, segmentId: metadata.segment_id }),
+    };
+    if (timestamp) item.timestamp = timestamp;
     return {
-        items: [{
-            content,
-            document_id: documentId,
-            update_mode: updateMode,
-            context: 'SillyTavern roleplay/chat conversation',
-            metadata: { source: 'sillytavern-hindsight-extension', chat_id: String(chatId || '') },
-            tags: tags.length ? tags : buildChatDocumentTags({ chatId, segmentId: String(documentId || '').split(':').pop() }),
-        }],
+        items: [item],
         operation_id,
         async: true,
     };

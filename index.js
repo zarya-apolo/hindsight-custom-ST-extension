@@ -233,7 +233,8 @@ async function syncCompletedBlocks() {
             identity: bank.identity,
             messagesPerDocument: settings().messagesPerDocument,
         });
-        const actions = forceClosedSegmentActions(plan, currentChat);
+        const actions = [...forceClosedSegmentActions(plan, currentChat)]
+            .sort((a, b) => (a.segmentMetadata?.messageStart ?? 0) - (b.segmentMetadata?.messageStart ?? 0));
         const endpoints = buildModelEndpoints(bank.bankId);
         for (const action of actions) {
             const activeNow = createChatSnapshot({ chatId: currentChatId(), bankId: activeBank().bankId, messages: Array.isArray(chat) ? chat : [] });
@@ -247,6 +248,7 @@ async function syncCompletedBlocks() {
                     chatId,
                     bankId: bank.bankId,
                     tags: buildChatDocumentTags({ chatId, segmentId: action.segmentId }),
+                    segment: action.segmentMetadata,
                 })),
             }, 30000);
         }
@@ -267,10 +269,13 @@ async function inspectHindsightDocuments() {
     }
     try {
         const bank = activeBank();
-        const data = await hindsightFetch(`${buildModelEndpoints(bank.bankId).documents}?limit=100`, { method: 'GET' }, 30000);
+        // limit=1000: el endpoint pagina con 100 por defecto y hay bancos con más.
+        // El total real lo manda la API en `total`; documents.length es solo la página.
+        const data = await hindsightFetch(`${buildModelEndpoints(bank.bankId).documents}?limit=1000`, { method: 'GET' }, 30000);
         const documents = parseDocumentsResponse(data);
+        const total = Number(data?.total ?? documents.length);
         const managed = documents.filter(document => document.tags.includes('source:sillytavern') || document.metadata?.source === 'sillytavern-hindsight-extension');
-        status(`Hindsight has ${documents.length} document(s); ${managed.length} managed by this extension`, 'ready');
+        status(`Hindsight has ${total} document(s)${total > documents.length ? ` (${documents.length} inspected)` : ''}; ${managed.length} managed by this extension`, 'ready');
     } catch (error) {
         status(`Document inspection failed: ${error.message}`, 'error');
     }
@@ -358,7 +363,9 @@ async function retainCurrentChat() {
                 currentCount: 0,
                 segments: [],
             };
-            for (const act of plan.actions) {
+            const orderedActions = [...plan.actions]
+                .sort((a, b) => (a.segmentMetadata?.messageStart ?? 0) - (b.segmentMetadata?.messageStart ?? 0));
+            for (const act of orderedActions) {
                 // Pre-fetch race check
                 const activeNow = createChatSnapshot({
                     chatId: currentChatId(),
@@ -380,6 +387,7 @@ async function retainCurrentChat() {
                         updateMode: act.type,
                         chatId,
                         bankId: bank.bankId,
+                        segment: act.segmentMetadata,
                     });
                     await hindsightFetch(target.url, { method: target.method, body: JSON.stringify(payload) }, 30000);
                 }
