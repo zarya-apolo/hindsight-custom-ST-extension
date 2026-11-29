@@ -336,7 +336,7 @@ async function automaticRecall() {
         const payload = settings().recallMode === 'reflect'
             ? buildReflectPayload({ query, budget: settings().budget, maxTokens: settings().maxTokens })
             : buildRecallPayload({ query, budget: settings().budget, maxTokens: settings().maxTokens });
-        const data = await hindsightFetch(path, { method: 'POST', body: JSON.stringify(payload) });
+        const data = await hindsightFetch(path, { method: 'POST', body: JSON.stringify(payload) }, settings().recallMode === 'reflect' ? 300000 : 90000);
 
         // Post-fetch race safety check: verify chat/bank/messages didn't switch while waiting
         const snapshotAfter = createChatSnapshot({
