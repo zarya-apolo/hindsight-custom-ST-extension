@@ -502,7 +502,7 @@ function registerTools() {
                 ? buildReflectPayload({ query, budget: settings().budget, maxTokens: settings().maxTokens })
                 : buildRecallPayload({ query, budget: settings().budget, maxTokens: settings().maxTokens });
             const endpoint = settings().recallMode === 'reflect' ? endpoints.reflect : endpoints.recall;
-            const data = await hindsightFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+            const data = await hindsightFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }, settings().recallMode === 'reflect' ? 300000 : 90000);
             return settings().recallMode === 'reflect' ? (String(data?.text || '') || 'No relevant memories found.') : (formatRecall(data) || 'No relevant memories found.');
         },
         formatMessage: () => 'Hindsight recall...', shouldRegister, stealth: false,
@@ -517,7 +517,7 @@ function registerTools() {
             const bank = activeBank();
             const endpoints = buildModelEndpoints(bank.bankId);
             const payload = buildReflectPayload({ query: String(args.query).slice(0, MAX_QUERY_CHARS), budget: settings().budget, maxTokens: settings().maxTokens });
-            const data = await hindsightFetch(endpoints.reflect, { method: 'POST', body: JSON.stringify(payload) }, 90000);
+            const data = await hindsightFetch(endpoints.reflect, { method: 'POST', body: JSON.stringify(payload) }, 300000);
             return String(data?.text || 'No relevant memories found.');
         },
         formatMessage: () => 'Hindsight reflect...', shouldRegister, stealth: false,
