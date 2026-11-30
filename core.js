@@ -120,6 +120,31 @@ export function buildModelEndpoints(bankId) {
     };
 }
 
+export const REFLECT_ARCHIVE_FOLDER = 'Reflects';
+
+/** Endpoints de la base de conocimiento (carpetas + páginas). */
+export function buildKnowledgeEndpoints(bankId) {
+    const encoded = encodeURIComponent(String(bankId || 'sillytavern').trim());
+    return {
+        tree: `/v1/default/banks/${encoded}/knowledge-base/tree`,
+        folders: `/v1/default/banks/${encoded}/knowledge-base/folders`,
+        pages: `/v1/default/banks/${encoded}/knowledge-base/pages`,
+    };
+}
+
+/** Carpeta de archivo dentro de un árbol de knowledge-base (raíz, por nombre). */
+export function findArchiveFolder(nodes, name = REFLECT_ARCHIVE_FOLDER) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    return list.find(n => n && n.kind === 'folder' && !n.parent_id && n.name === name) || null;
+}
+
+/** Cuerpo del POST de página: guarda el texto ya generado, sin otro reflect. */
+export function buildArchivePageBody({ query, text, parentId }) {
+    const question = String(query || '').replace(/\s+/g, ' ').trim();
+    const name = (question || 'Reflect').slice(0, 120);
+    return { name, source_query: question || name, parent_id: parentId || null, content: String(text || '') };
+}
+
 export function parseDocumentsResponse(data) {
     const list = Array.isArray(data) ? data : (data?.documents || data?.items || data?.data || []);
     if (!Array.isArray(list)) return [];

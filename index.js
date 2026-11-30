@@ -15,6 +15,10 @@ import { extension_settings, getContext, saveMetadataDebounced } from '../../../
 import {
     resolveBankIdentity,
     buildModelEndpoints,
+    buildKnowledgeEndpoints,
+    findArchiveFolder,
+    buildArchivePageBody,
+    REFLECT_ARCHIVE_FOLDER,
     parseBanksResponse,
     computeSegmentPlan,
     queryTextForMessages,
@@ -189,6 +193,30 @@ async function hindsightFetch(path, options = {}, timeout = 90000) {
         return data;
     } finally {
         clearTimeout(timer);
+    }
+}
+
+// Archiva el resultado de un reflect pedido por el LLM como página del banco.
+// Best-effort: si falla, el reflect ya respondió y solo se registra el aviso.
+async function archiveReflectResult({ bankId, query, text }) {
+    const body = String(text || '').trim();
+    if (!bankId || !body) return;
+    try {
+        const endpoints = buildKnowledgeEndpoints(bankId);
+        const tree = await hindsightFetch(endpoints.tree, { method: 'GET' }, 30000);
+        let folder = findArchiveFolder(tree?.roots);
+        if (!folder) {
+            folder = await hindsightFetch(endpoints.folders, {
+                method: 'POST',
+                body: JSON.stringify({ name: REFLECT_ARCHIVE_FOLDER }),
+            }, 30000);
+        }
+        await hindsightFetch(endpoints.pages, {
+            method: 'POST',
+            body: JSON.stringify(buildArchivePageBody({ query, text: body, parentId: folder?.id })),
+        }, 30000);
+    } catch (error) {
+        console.warn('[Hindsight] no se pudo guardar el reflect como página:', error?.message || error);
     }
 }
 
@@ -518,7 +546,12 @@ function registerTools() {
             const endpoints = buildModelEndpoints(bank.bankId);
             const payload = buildReflectPayload({ query: String(args.query).slice(0, MAX_QUERY_CHARS), budget: settings().budget, maxTokens: settings().maxTokens });
             const data = await hindsightFetch(endpoints.reflect, { method: 'POST', body: JSON.stringify(payload) }, 300000);
-            return String(data?.text || 'No relevant memories found.');
+            const answer = String(data?.text || '');
+            if (answer) {
+                // Solo el reflect que el LLM pide para responder se archiva.
+                void archiveReflectResult({ bankId: bank.bankId, query: String(args.query), text: answer });
+            }
+            return answer || 'No relevant memories found.';
         },
         formatMessage: () => 'Hindsight reflect...', shouldRegister, stealth: false,
     });

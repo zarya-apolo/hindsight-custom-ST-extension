@@ -18,6 +18,9 @@ import {
     buildExplicitRetainPayload,
     buildRecallPayload,
     buildReflectPayload,
+    buildKnowledgeEndpoints,
+    findArchiveFolder,
+    buildArchivePageBody,
     buildModelEndpoints,
     formatUiStatus,
     isMetadataCompatible,
@@ -1092,4 +1095,40 @@ test('El banco custom global no se hereda entre chats', () => {
     assert.equal(inherited.bankId, 'Gardevoir');
     const pinned = resolveChatBank({ pinnedBank: 'st-chat-She_feels', ...settingsLike, ...ctx });
     assert.equal(pinned.bankId, 'st-chat-She_feels');
+});
+
+test('Archivado de reflect: endpoints de knowledge-base por banco', () => {
+    const e = buildKnowledgeEndpoints('st-chat-She');
+    assert.equal(e.tree, '/v1/default/banks/st-chat-She/knowledge-base/tree');
+    assert.equal(e.folders, '/v1/default/banks/st-chat-She/knowledge-base/folders');
+    assert.equal(e.pages, '/v1/default/banks/st-chat-She/knowledge-base/pages');
+});
+
+test('Archivado de reflect: encuentra la carpeta raíz Reflects e ignora páginas y anidadas', () => {
+    const roots = [
+        { id: 'p1', kind: 'page', name: 'Reflects' },
+        { id: 'f0', kind: 'folder', name: 'Personajes', parent_id: null, children: [] },
+        { id: 'f1', kind: 'folder', name: 'Reflects', parent_id: null, children: [] },
+        { id: 'f2', kind: 'folder', name: 'Reflects', parent_id: 'f0', children: [] },
+    ];
+    assert.equal(findArchiveFolder(roots).id, 'f1');
+    assert.equal(findArchiveFolder([]), null);
+    assert.equal(findArchiveFolder(null), null);
+});
+
+test('Archivado de reflect: el cuerpo lleva la pregunta y el texto tal cual, sin fechas', () => {
+    const text = '## Respuesta\n\nContenido con acentos: ñ, á.\n';
+    const body = buildArchivePageBody({ query: '  ¿Qué pasó con\nKirara?  ', text, parentId: 'f1' });
+    assert.equal(body.name, '¿Qué pasó con Kirara?');
+    assert.equal(body.source_query, '¿Qué pasó con Kirara?');
+    assert.equal(body.content, text);
+    assert.equal(body.parent_id, 'f1');
+});
+
+test('Archivado de reflect: nombre recortado a 120 y respaldo cuando no hay pregunta', () => {
+    const long = 'x'.repeat(300);
+    assert.equal(buildArchivePageBody({ query: long, text: 'a', parentId: null }).name.length, 120);
+    const empty = buildArchivePageBody({ query: '   ', text: 'a' });
+    assert.equal(empty.name, 'Reflect');
+    assert.equal(empty.parent_id, null);
 });
